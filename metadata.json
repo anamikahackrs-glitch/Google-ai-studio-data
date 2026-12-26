@@ -1,0 +1,6 @@
+{
+  "name": "Keystone",
+  "description": "Unified single sign-on, unlimited API key management, zero-knowledge encrypted vault, AI threat detection, and enterprise compliance dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

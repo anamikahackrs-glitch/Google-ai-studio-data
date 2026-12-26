@@ -1,0 +1,510 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'anamikahackrs@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedStringArray(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || (val[0] is string && val[0].size() <= 80));
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'mfaEnabled', 'passkeyCount', 'vaultInitialized', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'role', 'mfaEnabled', 'passkeyCount', 'vaultInitialized', 'vaultKeyFingerprint', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isBoundedString(data.email, 3, 254)
+        && isBoundedString(data.displayName, 1, 120)
+        && isOptionalBoundedString(data, 'photoUrl', 1000)
+        && data.role in ['owner', 'admin', 'member']
+        && data.mfaEnabled is bool
+        && data.passkeyCount is int && data.passkeyCount >= 0 && data.passkeyCount <= 100
+        && data.vaultInitialized is bool
+        && isOptionalBoundedString(data, 'vaultKeyFingerprint', 128)
+        && (!( 'lastLoginAt' in data ) || data.lastLoginAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConnectedApp(data, userId) {
+      return data.keys().hasAll(['ownerId', 'catalogId', 'name', 'category', 'protocol', 'endpointUrl', 'status', 'scopes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'catalogId', 'name', 'category', 'protocol', 'endpointUrl', 'status', 'scopes', 'encryptedConfig', 'ssoClientId', 'lastSyncAt', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isValidId(data.catalogId) && data.catalogId.size() <= 80
+        && isBoundedString(data.name, 1, 80)
+        && data.category in ['productivity', 'cloud', 'security', 'finance', 'ai', 'custom']
+        && data.protocol in ['OIDC', 'SAML 2.0', 'OAuth 2.0', 'API Bearer', 'Custom']
+        && isBoundedString(data.endpointUrl, 8, 512) && data.endpointUrl.matches('^https?://.+')
+        && data.status in ['connected', 'revoked', 'paused']
+        && isBoundedStringArray(data.scopes, 12)
+        && isOptionalBoundedString(data, 'encryptedConfig', 4096)
+        && isOptionalBoundedString(data, 'ssoClientId', 120)
+        && (!( 'lastSyncAt' in data ) || data.lastSyncAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApiKeyRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'prefix', 'keyHash', 'environment', 'status', 'scopes', 'rateLimitPerMin', 'usageCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'prefix', 'keyHash', 'environment', 'status', 'scopes', 'rateLimitPerMin', 'allowedIps', 'expiresAt', 'lastUsedAt', 'usageCount', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isBoundedString(data.name, 1, 100)
+        && isBoundedString(data.prefix, 8, 32) && data.prefix.matches('^(sk|ks)_(live|test)_[a-zA-Z0-9]+$')
+        && isBoundedString(data.keyHash, 64, 64) && data.keyHash.matches('^[a-f0-9]{64}$')
+        && data.environment in ['production', 'sandbox']
+        && data.status in ['active', 'revoked', 'expired']
+        && isBoundedStringArray(data.scopes, 12)
+        && data.rateLimitPerMin is int && data.rateLimitPerMin >= 1 && data.rateLimitPerMin <= 1000000
+        && isOptionalBoundedString(data, 'allowedIps', 512)
+        && isOptionalBoundedString(data, 'expiresAt', 64)
+        && isOptionalBoundedString(data, 'lastUsedAt', 64)
+        && data.usageCount is int && data.usageCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSessionRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'deviceLabel', 'authMethod', 'status', 'isCurrent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'deviceLabel', 'authMethod', 'browserInfo', 'ipAddress', 'location', 'status', 'isCurrent', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isBoundedString(data.deviceLabel, 1, 120)
+        && data.authMethod in ['google_oauth', 'webauthn_passkey', 'trusted_device_fallback', 'sso_token']
+        && isOptionalBoundedString(data, 'browserInfo', 160)
+        && isOptionalBoundedString(data, 'ipAddress', 64)
+        && isOptionalBoundedString(data, 'location', 120)
+        && data.status in ['active', 'revoked', 'expired']
+        && data.isCurrent is bool
+        && isOptionalBoundedString(data, 'expiresAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVaultItem(data, userId) {
+      return data.keys().hasAll(['ownerId', 'label', 'category', 'ciphertext', 'iv', 'salt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'category', 'ciphertext', 'iv', 'salt', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isBoundedString(data.label, 1, 120)
+        && data.category in ['login', 'api_secret', 'ssh_key', 'recovery_note', 'certificate']
+        && isBoundedString(data.ciphertext, 8, 16384)
+        && isBoundedString(data.iv, 8, 128)
+        && isBoundedString(data.salt, 8, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPasskeyRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'label', 'credentialId', 'authenticatorType', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'label', 'credentialId', 'authenticatorType', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isBoundedString(data.label, 1, 100)
+        && isBoundedString(data.credentialId, 8, 512)
+        && data.authenticatorType in ['platform_biometric', 'security_key', 'trusted_device_fallback']
+        && data.status in ['active', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityPolicy(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'mfaMandatory', 'biometricFallbackAllowed', 'sessionTimeoutMinutes',
+          'passwordExpiryDays', 'minPasswordLength', 'threatAutoBlockThreshold',
+          'soc2Enforced', 'gdprEnforced', 'hipaaEnforced', 'ccpaEnforced',
+          'auditRetentionDays', 'zeroKnowledgeRequired', 'offlineCacheEncrypted',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'mfaMandatory', 'biometricFallbackAllowed', 'sessionTimeoutMinutes',
+          'passwordExpiryDays', 'minPasswordLength', 'threatAutoBlockThreshold',
+          'soc2Enforced', 'gdprEnforced', 'hipaaEnforced', 'ccpaEnforced',
+          'auditRetentionDays', 'zeroKnowledgeRequired', 'offlineCacheEncrypted',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.mfaMandatory is bool
+        && data.biometricFallbackAllowed is bool
+        && data.sessionTimeoutMinutes is int && data.sessionTimeoutMinutes >= 5 && data.sessionTimeoutMinutes <= 1440
+        && data.passwordExpiryDays is int && data.passwordExpiryDays >= 7 && data.passwordExpiryDays <= 365
+        && data.minPasswordLength is int && data.minPasswordLength >= 8 && data.minPasswordLength <= 64
+        && data.threatAutoBlockThreshold in ['low', 'medium', 'high', 'critical']
+        && data.soc2Enforced is bool
+        && data.gdprEnforced is bool
+        && data.hipaaEnforced is bool
+        && data.ccpaEnforced is bool
+        && data.auditRetentionDays is int && data.auditRetentionDays >= 30 && data.auditRetentionDays <= 3650
+        && data.zeroKnowledgeRequired is bool
+        && data.offlineCacheEncrypted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRbacRole(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'description', 'permissions', 'isSystem', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'permissions', 'isSystem', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isBoundedString(data.name, 1, 80)
+        && isBoundedString(data.description, 0, 300)
+        && isBoundedStringArray(data.permissions, 16)
+        && data.isSystem is bool
+        && data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidThreatAlert(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'severity', 'source', 'indicator', 'verdict', 'summary', 'recommendedAction', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'severity', 'source', 'indicator', 'verdict', 'summary', 'recommendedAction', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && isBoundedString(data.title, 1, 160)
+        && data.severity in ['low', 'medium', 'high', 'critical']
+        && isBoundedString(data.source, 1, 120)
+        && isBoundedString(data.indicator, 1, 256)
+        && data.verdict in ['benign', 'suspicious', 'malicious']
+        && isBoundedString(data.summary, 1, 1500)
+        && isBoundedString(data.recommendedAction, 1, 800)
+        && data.status in ['open', 'blocked', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, userId) {
+      return data.keys().hasAll(['ownerId', 'action', 'category', 'severity', 'actorEmail', 'target', 'details', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'action', 'category', 'severity', 'actorEmail', 'target', 'details', 'createdAt', 'prevHash', 'entryHash'])
+        && data.ownerId == userId
+        && isBoundedString(data.action, 1, 100)
+        && data.category in ['auth', 'apps', 'api_keys', 'sessions', 'vault', 'policies', 'rbac', 'threats', 'compliance']
+        && data.severity in ['info', 'warning', 'critical']
+        && isBoundedString(data.actorEmail, 1, 254)
+        && isBoundedString(data.target, 1, 160)
+        && isBoundedString(data.details, 0, 1000)
+        && (!('prevHash' in data) || (data.prevHash is string && data.prevHash.matches('^[0-9a-f]{64}$')))
+        && (!('entryHash' in data) || (data.entryHash is string && data.entryHash.matches('^[0-9a-f]{64}$')))
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Admins Collection (Read-only from client; managed out-of-band) ----
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, write: if false;
+    }
+
+    // ---- User Root Profile (PII Isolated: owner or verified admin only) ----
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role == 'member' || isAdmin());
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (
+          (isOwner(userId)
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().role == existing().role
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'mfaEnabled', 'passkeyCount', 'vaultInitialized', 'vaultKeyFingerprint', 'lastLoginAt', 'updatedAt']))
+          || (isAdmin() && incoming().updatedAt == request.time)
+        );
+
+      allow delete: if false;
+
+      // ---- Connected SSO Apps ----
+      match /apps/{appId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(appId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(appId)
+          && isOwner(userId)
+          && isValidConnectedApp(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(appId)
+          && isValidConnectedApp(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastSyncAt', 'updatedAt'])
+                || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'protocol', 'endpointUrl', 'scopes', 'encryptedConfig', 'ssoClientId', 'status', 'lastSyncAt', 'updatedAt'])
+              ))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(appId) && (isOwner(userId) || isAdmin());
+      }
+
+      // ---- API Keys (SHA-256 hash only; revoked keys locked) ----
+      match /apiKeys/{keyId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(keyId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(keyId)
+          && isOwner(userId)
+          && isValidApiKeyRecord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(keyId)
+          && isValidApiKeyRecord(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && existing().status != 'revoked'
+              && incoming().ownerId == existing().ownerId
+              && incoming().keyHash == existing().keyHash
+              && incoming().prefix == existing().prefix
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                || incoming().diff(existing()).affectedKeys().hasOnly(['lastUsedAt', 'usageCount', 'updatedAt'])
+                || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'scopes', 'rateLimitPerMin', 'allowedIps', 'expiresAt', 'updatedAt'])
+              ))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(keyId) && (isOwner(userId) || isAdmin());
+      }
+
+      // ---- Sessions (Revoked sessions locked) ----
+      match /sessions/{sessionId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSessionRecord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(sessionId)
+          && isValidSessionRecord(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && existing().status != 'revoked'
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isCurrent', 'updatedAt']))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(sessionId) && (isOwner(userId) || isAdmin());
+      }
+
+      // ---- Zero-Knowledge Vault Items (Ciphertext only) ----
+      match /vaultItems/{itemId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidVaultItem(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(itemId)
+          && isValidVaultItem(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'category', 'ciphertext', 'iv', 'salt', 'updatedAt']))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+
+      // ---- Passkeys / Biometric Authenticators ----
+      match /passkeys/{passkeyId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(passkeyId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(passkeyId)
+          && isOwner(userId)
+          && isValidPasskeyRecord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(passkeyId)
+          && isValidPasskeyRecord(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && existing().status != 'revoked'
+              && incoming().ownerId == existing().ownerId
+              && incoming().credentialId == existing().credentialId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'status', 'updatedAt']))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(passkeyId) && (isOwner(userId) || isAdmin());
+      }
+
+      // ---- Security & Compliance Policies ----
+      match /policies/{policyId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(policyId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(policyId)
+          && isOwner(userId)
+          && isValidSecurityPolicy(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(policyId)
+          && isValidSecurityPolicy(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'mfaMandatory', 'biometricFallbackAllowed', 'sessionTimeoutMinutes',
+                'passwordExpiryDays', 'minPasswordLength', 'threatAutoBlockThreshold',
+                'soc2Enforced', 'gdprEnforced', 'hipaaEnforced', 'ccpaEnforced',
+                'auditRetentionDays', 'zeroKnowledgeRequired', 'offlineCacheEncrypted',
+                'updatedAt'
+              ]))
+            || isAdmin()
+          );
+
+        allow delete: if false;
+      }
+
+      // ---- RBAC Roles ----
+      match /roles/{roleId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(roleId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(roleId)
+          && isOwner(userId)
+          && isValidRbacRole(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(roleId)
+          && isValidRbacRole(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'permissions', 'memberCount', 'updatedAt']))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(roleId) && (isOwner(userId) || isAdmin()) && existing().isSystem == false;
+      }
+
+      // ---- AI Threat Alerts ----
+      match /threats/{threatId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(threatId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(threatId)
+          && isOwner(userId)
+          && isValidThreatAlert(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(threatId)
+          && isValidThreatAlert(incoming(), userId)
+          && (
+            (isOwner(userId)
+              && incoming().ownerId == existing().ownerId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            || isAdmin()
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(threatId) && (isOwner(userId) || isAdmin());
+      }
+
+      // ---- Immutable Append-Only Audit Logs ----
+      match /auditLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(logId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin()) && (existing().ownerId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(logId)
+          && isOwner(userId)
+          && isValidAuditLog(incoming(), userId)
+          && incoming().createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,234 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user identity record stored at /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "mfaEnabled": { "type": "boolean" },
+        "passkeyCount": { "type": "integer" },
+        "vaultInitialized": { "type": "boolean" },
+        "vaultKeyFingerprint": { "type": "string", "maxLength": 128 },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "mfaEnabled", "passkeyCount", "vaultInitialized", "createdAt", "updatedAt"]
+    },
+    "ConnectedApp": {
+      "title": "ConnectedApp",
+      "description": "One-tap connected SSO web application, software, or API endpoint.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "catalogId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["productivity", "cloud", "security", "finance", "ai", "custom"] },
+        "protocol": { "type": "string", "enum": ["OIDC", "SAML 2.0", "OAuth 2.0", "API Bearer", "Custom"] },
+        "endpointUrl": { "type": "string", "minLength": 8, "maxLength": 512, "pattern": "^https?://.+" },
+        "status": { "type": "string", "enum": ["connected", "revoked", "paused"] },
+        "scopes": { "type": "array", "description": "Up to 12 granted SSO scopes." },
+        "encryptedConfig": { "type": "string", "maxLength": 4096 },
+        "ssoClientId": { "type": "string", "maxLength": 120 },
+        "lastSyncAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "catalogId", "name", "category", "protocol", "endpointUrl", "status", "scopes", "createdAt", "updatedAt"]
+    },
+    "ApiKeyRecord": {
+      "title": "ApiKeyRecord",
+      "description": "Zero-knowledge API key metadata storing only prefix and SHA-256 hash.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "prefix": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^(sk|ks)_(live|test)_[a-zA-Z0-9]+$" },
+        "keyHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "environment": { "type": "string", "enum": ["production", "sandbox"] },
+        "status": { "type": "string", "enum": ["active", "revoked", "expired"] },
+        "scopes": { "type": "array", "description": "Up to 12 granular API scopes." },
+        "rateLimitPerMin": { "type": "integer" },
+        "allowedIps": { "type": "string", "maxLength": 512 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "lastUsedAt": { "type": "string", "maxLength": 64 },
+        "usageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "prefix", "keyHash", "environment", "status", "scopes", "rateLimitPerMin", "usageCount", "createdAt", "updatedAt"]
+    },
+    "SessionRecord": {
+      "title": "SessionRecord",
+      "description": "Active or revoked authenticated device and SSO session.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authMethod": { "type": "string", "enum": ["google_oauth", "webauthn_passkey", "trusted_device_fallback", "sso_token"] },
+        "browserInfo": { "type": "string", "maxLength": 160 },
+        "ipAddress": { "type": "string", "maxLength": 64 },
+        "location": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "revoked", "expired"] },
+        "isCurrent": { "type": "boolean" },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deviceLabel", "authMethod", "status", "isCurrent", "createdAt", "updatedAt"]
+    },
+    "VaultItem": {
+      "title": "VaultItem",
+      "description": "Zero-knowledge AES-256-GCM encrypted credential or API secret blob.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["login", "api_secret", "ssh_key", "recovery_note", "certificate"] },
+        "ciphertext": { "type": "string", "minLength": 8, "maxLength": 16384 },
+        "iv": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "salt": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "label", "category", "ciphertext", "iv", "salt", "createdAt", "updatedAt"]
+    },
+    "PasskeyRecord": {
+      "title": "PasskeyRecord",
+      "description": "Registered WebAuthn or trusted-device fallback authenticator metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "credentialId": { "type": "string", "minLength": 8, "maxLength": 512 },
+        "authenticatorType": { "type": "string", "enum": ["platform_biometric", "security_key", "trusted_device_fallback"] },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "label", "credentialId", "authenticatorType", "status", "createdAt", "updatedAt"]
+    },
+    "SecurityPolicy": {
+      "title": "SecurityPolicy",
+      "description": "Enterprise security, MFA, password rotation, and regulatory compliance policies.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mfaMandatory": { "type": "boolean" },
+        "biometricFallbackAllowed": { "type": "boolean" },
+        "sessionTimeoutMinutes": { "type": "integer" },
+        "passwordExpiryDays": { "type": "integer" },
+        "minPasswordLength": { "type": "integer" },
+        "threatAutoBlockThreshold": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "soc2Enforced": { "type": "boolean" },
+        "gdprEnforced": { "type": "boolean" },
+        "hipaaEnforced": { "type": "boolean" },
+        "ccpaEnforced": { "type": "boolean" },
+        "auditRetentionDays": { "type": "integer" },
+        "zeroKnowledgeRequired": { "type": "boolean" },
+        "offlineCacheEncrypted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "mfaMandatory", "biometricFallbackAllowed", "sessionTimeoutMinutes", "passwordExpiryDays", "minPasswordLength", "threatAutoBlockThreshold", "soc2Enforced", "gdprEnforced", "hipaaEnforced", "ccpaEnforced", "auditRetentionDays", "zeroKnowledgeRequired", "offlineCacheEncrypted", "createdAt", "updatedAt"]
+    },
+    "RbacRole": {
+      "title": "RbacRole",
+      "description": "Custom role-based access control role and granular permission set.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "permissions": { "type": "array", "description": "Up to 16 permission keys." },
+        "isSystem": { "type": "boolean" },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "description", "permissions", "isSystem", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ThreatAlert": {
+      "title": "ThreatAlert",
+      "description": "AI-analyzed threat detection finding and automated blocking state.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "source": { "type": "string", "maxLength": 120 },
+        "indicator": { "type": "string", "maxLength": 256 },
+        "verdict": { "type": "string", "enum": ["benign", "suspicious", "malicious"] },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "recommendedAction": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["open", "blocked", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "severity", "source", "indicator", "verdict", "summary", "recommendedAction", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit log entry for security and compliance reviews.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["auth", "apps", "api_keys", "sessions", "vault", "policies", "rbac", "threats", "compliance"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "target": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "action", "category", "severity", "actorEmail", "target", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and security posture metadata."
+    },
+    "/users/{userId}/apps/{appId}": {
+      "schema": { "$ref": "#/entities/ConnectedApp" },
+      "description": "Connected SSO applications and custom endpoints owned by the user."
+    },
+    "/users/{userId}/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyRecord" },
+      "description": "SHA-256 hashed API key records owned by the user."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SessionRecord" },
+      "description": "Active and revoked device/SSO sessions owned by the user."
+    },
+    "/users/{userId}/vaultItems/{itemId}": {
+      "schema": { "$ref": "#/entities/VaultItem" },
+      "description": "AES-256-GCM encrypted zero-knowledge vault items."
+    },
+    "/users/{userId}/passkeys/{passkeyId}": {
+      "schema": { "$ref": "#/entities/PasskeyRecord" },
+      "description": "WebAuthn biometric passkey and trusted-device authenticator metadata."
+    },
+    "/users/{userId}/policies/{policyId}": {
+      "schema": { "$ref": "#/entities/SecurityPolicy" },
+      "description": "Enterprise security and compliance policy documents."
+    },
+    "/users/{userId}/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/RbacRole" },
+      "description": "Role-based access control definitions and permissions."
+    },
+    "/users/{userId}/threats/{threatId}": {
+      "schema": { "$ref": "#/entities/ThreatAlert" },
+      "description": "AI threat detection findings and block states."
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only immutable audit trail for SOC 2, GDPR, HIPAA, and CCPA compliance."
+    }
+  }
+}
